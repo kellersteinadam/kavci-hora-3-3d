@@ -55,7 +55,7 @@ label.sw input { width:18px; height:18px; accent-color:var(--copper) }
     <div class="eyebrow">Parcela 1088/1 · Praha-Podolí · konec Vápencové</div>
     <h1>Kavčí hora 3 – 3D okolí</h1>
   </div>
-  <p>Návrh domu Kavčí hora 3 vložený do fotorealistické 3D mapy Google. Táhnutím otáčíš, kolečkem přibližuješ, pravým tlačítkem nakláníš.</p>
+  <p>Návrh domu Kavčí hora 3 vložený do fotorealistické 3D mapy Google. Táhnutím myší nebo prstem otáčíš kolem domu, kolečkem nebo dvěma prsty přibližuješ, pravým tlačítkem nebo se Shiftem posouváš.</p>
   <div>
     <div class="lbl">Pohledy</div>
     <div class="row" id="views">
@@ -68,6 +68,7 @@ label.sw input { width:18px; height:18px; accent-color:var(--copper) }
   </div>
   <div>
     <div class="lbl">Zobrazit</div>
+    <label class="sw"><input type="checkbox" id="t-orbit" checked> Otáčet kolem domu</label>
     <label class="sw"><input type="checkbox" id="t-house" checked> Dům Kavčí hora 3</label>
     <label class="sw"><input type="checkbox" id="t-plot" checked> Hranice parcely 1088/1</label>
     <label class="sw"><input type="checkbox" id="t-labels"> Popisky ulic a míst</label>
@@ -141,9 +142,63 @@ async function init() {
   map.addEventListener('gmp-steadychange', (e) => { if (e.isSteady) msg(''); }, { once: false });
   setTimeout(() => msg(''), 6000);
 
+  // orbit camera around the house, like the original model: drag rotates, wheel/pinch zooms, right-drag or Shift pans
+  const HOUSE_C = { lat: CENTER.lat, lng: CENTER.lng, altitude: 241 };
+  const cur = { lat: v0.center.lat, lng: v0.center.lng, alt: v0.center.altitude, heading: v0.heading, tilt: v0.tilt, range: v0.range };
+  const goal = { ...cur };
+  let orbit = true, drag = null, lastApplied = 0;
+  const clampG = () => { goal.tilt = Math.max(5, Math.min(88, goal.tilt)); goal.range = Math.max(20, Math.min(6000, goal.range)); };
+  const fromView = (v) => Object.assign(goal, { lat: v.center.lat, lng: v.center.lng, alt: v.center.altitude, heading: v.heading, tilt: v.tilt, range: v.range });
+  const syncFromMap = () => { const c = map.center; if (!c) return; Object.assign(cur, { lat: c.lat, lng: c.lng, alt: c.altitude ?? cur.alt, heading: map.heading ?? cur.heading, tilt: map.tilt ?? cur.tilt, range: map.range ?? cur.range }); Object.assign(goal, cur); };
+  const host = $('map');
+  const block = (e) => { if (orbit) { e.stopPropagation(); if (e.cancelable) e.preventDefault(); } };
+  const pts = new Map();
+  host.addEventListener('pointerdown', (e) => {
+    if (!orbit) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    drag = { x: e.clientX, y: e.clientY, moved: false, pan: e.button === 2 || e.shiftKey, pinch: pts.size === 2 ? pinchDist() : 0 };
+    try { host.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+  }, true);
+  function pinchDist() { const a = [...pts.values()]; return a.length < 2 ? 0 : Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); }
+  host.addEventListener('pointermove', (e) => {
+    if (!orbit || !drag || !pts.has(e.pointerId)) return;
+    block(e);
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pts.size >= 2) { const d = pinchDist(); if (drag.pinch) goal.range *= drag.pinch / Math.max(1, d); drag.pinch = d; drag.moved = true; clampG(); return; }
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+    if (Math.abs(dx) + Math.abs(dy) > 1) drag.moved = true;
+    if (drag.pan) {
+      const h = goal.heading * Math.PI / 180, k = goal.range / 900;
+      const east = -dx * Math.cos(h) - dy * Math.sin(h), north = dx * Math.sin(h) - dy * Math.cos(h);
+      goal.lat += (north * k) / M_PER_DEG_LAT; goal.lng += (east * k) / M_PER_DEG_LNG;
+    } else { goal.heading -= dx * 0.28; goal.tilt += dy * 0.22; }
+    clampG();
+  }, true);
+  const end = (e) => { pts.delete(e.pointerId); if (pts.size === 0) { if (drag && drag.moved) block(e); drag = null; } };
+  host.addEventListener('pointerup', end, true); host.addEventListener('pointercancel', end, true);
+  for (const t of ['mousemove', 'touchmove', 'dblclick']) host.addEventListener(t, (e) => { if (orbit && (drag || t === 'dblclick')) block(e); }, { capture: true, passive: false });
+  host.addEventListener('wheel', (e) => { if (!orbit) return; block(e); goal.range *= Math.exp(e.deltaY * (e.deltaMode ? 0.05 : 0.0016)); clampG(); }, { capture: true, passive: false });
+  host.addEventListener('contextmenu', (e) => { if (orbit) e.preventDefault(); }, true);
+  const tick = () => {
+    if (orbit) {
+      const k = 0.16; let changed = false;
+      let dh = ((goal.heading - cur.heading + 540) % 360) - 180;
+      for (const key of ['lat', 'lng', 'alt', 'tilt', 'range']) { const d = goal[key] - cur[key]; if (Math.abs(d) > (key === 'lat' || key === 'lng' ? 1e-9 : 1e-3)) { cur[key] += d * k; changed = true; } }
+      if (Math.abs(dh) > 1e-3) { cur.heading += dh * k; changed = true; }
+      if (changed) { map.center = { lat: cur.lat, lng: cur.lng, altitude: cur.alt }; map.heading = (cur.heading % 360 + 360) % 360; map.tilt = cur.tilt; map.range = cur.range; }
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+  $('t-orbit').addEventListener('change', (e) => { orbit = e.target.checked; if (orbit) syncFromMap(); });
+
   // views
-  const setV = (k) => { document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === k))); map.flyCameraTo({ endCamera: VIEWS[k], durationMillis: 1800 }); };
+  const setV = (k) => {
+    document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === k)));
+    if (orbit) fromView(VIEWS[k]); else map.flyCameraTo({ endCamera: VIEWS[k], durationMillis: 1800 });
+  };
   document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => setV(b.dataset.v)));
+  $('recenter') && $('recenter').addEventListener('click', () => Object.assign(goal, { lat: HOUSE_C.lat, lng: HOUSE_C.lng, alt: HOUSE_C.altitude }));
 
   // toggles
   $('t-house').addEventListener('change', (e) => { if (e.target.checked) map.append(model); else model.remove(); });
@@ -191,7 +246,7 @@ async function init() {
       inp.addEventListener('input', () => { fit[k] = +inp.value; out.textContent = inp.value; place(); });
     }
   }
-  window.__kh3 = { map, model, fit, place, setV };
+  window.__kh3 = { map, model, fit, place, setV, goal, cur };
 }
 }
 </script>
