@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Kavčí hora 3 – 3D okolí</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<style>
+/* VOICE: calm architectural study. IDEA: a site visit seen from the air, the house dropped into the real Podolí.
+   PICTURE: Google photorealistic 3D map, full bleed. COLOUR: map photo + one copper accent on frosted glass cards.
+   TYPE: Archivo, as in Kavčí hora 3. LAYOUT: map full screen, control card top left, Street View sheet over the map. */
+:root { --ink:#1d2421; --muted:#5d6762; --card:rgba(249,250,248,.9); --line:rgba(29,36,33,.12); --copper:#b8642f; --soft:rgba(184,100,47,.13); }
+* { box-sizing:border-box; min-width:0 }
+html,body { height:100%; margin:0 }
+body { font:14px/1.45 "Archivo","Helvetica Neue",Arial,sans-serif; color:var(--ink); background:#cfd6d3; overflow:hidden }
+#map { position:fixed; inset:0 }
+#map gmp-map-3d { width:100%; height:100% }
+.card { position:fixed; top:14px; left:14px; width:330px; max-height:calc(100% - 28px); overflow-y:auto; background:var(--card);
+  backdrop-filter:blur(16px) saturate(1.2); -webkit-backdrop-filter:blur(16px) saturate(1.2); border:1px solid var(--line); border-radius:14px;
+  padding:16px; display:flex; flex-direction:column; gap:14px; box-shadow:0 10px 40px rgba(20,30,25,.14); z-index:3 }
+.eyebrow { font-size:12px; color:var(--muted) }
+h1 { font-size:24px; line-height:1.1; margin:2px 0 0; font-weight:750; font-stretch:90% }
+p { margin:0; color:var(--muted) }
+.lbl { font-size:12px; font-weight:650; color:var(--muted); margin-bottom:6px }
+.row { display:flex; flex-wrap:wrap; gap:6px }
+button { font:inherit; font-size:13px; font-weight:600; padding:8px 12px; min-height:36px; border-radius:99px; border:1px solid var(--line); background:rgba(255,255,255,.85); color:var(--ink); cursor:pointer }
+button:hover { border-color:var(--copper) }
+button[aria-pressed=true] { background:var(--soft); border-color:var(--copper); color:#7a3d14 }
+button:focus-visible { outline:2px solid var(--copper); outline-offset:2px }
+.primary { background:var(--copper); color:#fff; border-color:var(--copper) }
+.primary:hover { background:#a0541f }
+label.sw { display:flex; align-items:center; gap:10px; font-size:13px; font-weight:600; cursor:pointer; padding:3px 0 }
+label.sw input { width:18px; height:18px; accent-color:var(--copper) }
+.chip { font-size:12px; color:var(--muted); background:rgba(255,255,255,.7); border:1px solid var(--line); border-radius:10px; padding:8px 10px }
+.chip b { color:var(--ink) }
+#hide { position:absolute; top:12px; right:12px; min-height:30px; padding:4px 10px }
+#show { position:fixed; top:14px; left:14px; z-index:3; display:none; background:var(--card); box-shadow:0 6px 24px rgba(20,30,25,.14) }
+#sv { position:fixed; inset:0; z-index:5; display:none; background:#000 }
+#sv.on { display:block }
+#svpano { position:absolute; inset:0 }
+#svclose { position:absolute; top:14px; right:14px; z-index:2; background:var(--card) }
+#svnote { position:absolute; left:14px; top:14px; z-index:2; background:var(--card); border-radius:10px; padding:8px 12px; font-size:13px; max-width:min(420px,70vw) }
+#msg { position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:4; background:var(--card); border:1px solid var(--line); border-radius:10px; padding:8px 14px; font-size:13px; display:none; max-width:min(560px,90vw); text-align:center }
+#dev { display:none }
+#dev.on { display:grid; grid-template-columns:auto 1fr auto; gap:4px 8px; align-items:center; font-size:12px }
+#dev input { width:100% }
+@media (max-width:600px) { .card { top:auto; bottom:10px; left:10px; right:10px; width:auto; max-height:46%; } #show { top:auto; bottom:10px } }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="card" id="card">
+  <button id="hide" aria-label="Skrýt panel">Skrýt</button>
+  <div>
+    <div class="eyebrow">Parcela 1088/1 · Praha-Podolí · konec Vápencové</div>
+    <h1>Kavčí hora 3 – 3D okolí</h1>
+  </div>
+  <p>Návrh domu Kavčí hora 3 vložený do fotorealistické 3D mapy Google. Táhnutím otáčíš, kolečkem přibližuješ, pravým tlačítkem nakláníš.</p>
+  <div>
+    <div class="lbl">Pohledy</div>
+    <div class="row" id="views">
+      <button data-v="house" aria-pressed="true">Dům zblízka</button>
+      <button data-v="air">Z výšky</button>
+      <button data-v="river">Od Vltavy</button>
+      <button data-v="street">Z Vápencové</button>
+      <button data-v="city">Výhled na Prahu</button>
+    </div>
+  </div>
+  <div>
+    <div class="lbl">Zobrazit</div>
+    <label class="sw"><input type="checkbox" id="t-house" checked> Dům Kavčí hora 3</label>
+    <label class="sw"><input type="checkbox" id="t-plot" checked> Hranice parcely 1088/1</label>
+    <label class="sw"><input type="checkbox" id="t-labels"> Popisky ulic a míst</label>
+  </div>
+  <button class="primary" id="sv-open">Street View u brány na konci Vápencové</button>
+  <div class="chip" id="elev">Klikni kamkoli do mapy a uvidíš nadmořskou výšku místa.</div>
+  <p style="font-size:12px">Stromy, které dnes na parcele rostou, jsou součástí Google mapy a model domu jimi místy prorůstá. Výška domu: přízemí na 232 m n. m. podle výškopisu ČÚZK.</p>
+  <div id="dev">
+    <span>heading</span><input type="range" id="d-h" min="-180" max="180" step="0.5"><span id="v-h"></span>
+    <span>tilt</span><input type="range" id="d-t" min="0" max="360" step="90"><span id="v-t"></span>
+    <span>výška</span><input type="range" id="d-a" min="-10" max="10" step="0.1"><span id="v-a"></span>
+    <span>V–Z</span><input type="range" id="d-x" min="-10" max="10" step="0.1"><span id="v-x"></span>
+    <span>S–J</span><input type="range" id="d-y" min="-10" max="10" step="0.1"><span id="v-y"></span>
+  </div>
+</div>
+<button id="show">Panel</button>
+<div id="sv"><div id="svpano"></div><div id="svnote">Street View · konec ulice Vápencová. Dnešní stav, bez domu.</div><button id="svclose">Zpět na 3D mapu</button></div>
+<div id="msg"></div>
+<script id="glb" type="application/octet-stream"></script>
+<script>
+{
+const KEY = 'AIzaSyBp22_DZ0XMXTU1BR-dRbfrTPh7-Y-ZXao';
+// geometry of the site (WGS84). The model's origin is the centre of parcel 1088/1; model y = 0 is 180 m above sea level.
+const CENTER = { lat: 50.0518916, lng: 14.4199020 };
+const BASE = 180;
+const PLOT = [[50.0516452,14.4204758],[50.0516119,14.4200211],[50.0515831,14.4195776],[50.0520052,14.4191747],[50.0521284,14.419537],[50.052249,14.419933],[50.0520556,14.42014],[50.051854,14.4203569]];
+const GATE = { lat: 50.051941, lng: 14.420162 };
+const FIT = { heading: 0, tilt: 270, roll: 0, alt: 0, dx: 0, dy: 0 };   // fitted in the browser against the Google mesh
+const $ = (id) => document.getElementById(id);
+const msg = (t, ms) => { const m = $('msg'); m.textContent = t; m.style.display = t ? 'block' : 'none'; if (ms) setTimeout(() => { if (m.textContent === t) m.style.display = 'none'; }, ms); };
+window.gm_authFailure = () => msg('Google odmítl API klíč. Zkontroluj klíč v Google Cloud konzoli.');
+msg('Načítám Google 3D mapu…');
+
+const s = document.createElement('script');
+s.src = `https://maps.googleapis.com/maps/api/js?key=${KEY}&v=beta&language=cs&region=CZ&loading=async&callback=__init`;
+s.async = true; s.onerror = () => msg('Google Maps se nenačetly. Je počítač připojený k internetu?');
+window.__init = init; document.head.appendChild(s);
+
+const M_PER_DEG_LAT = 111132, M_PER_DEG_LNG = 111320 * Math.cos(CENTER.lat * Math.PI / 180);
+const VIEWS = {
+  house: { center: { ...CENTER, altitude: 240 }, range: 170, tilt: 64, heading: 155 },
+  air: { center: { ...CENTER, altitude: 235 }, range: 520, tilt: 48, heading: 0 },
+  river: { center: { ...CENTER, altitude: 238 }, range: 480, tilt: 72, heading: 125 },
+  street: { center: { ...GATE, altitude: 236 }, range: 70, tilt: 78, heading: 290 },
+  city: { center: { lat: 50.0585, lng: 14.4160, altitude: 230 }, range: 1500, tilt: 72, heading: 345 },
+};
+
+async function init() {
+  const { Map3DElement, Model3DElement, Polyline3DElement, MapMode } = await google.maps.importLibrary('maps3d');
+  const v0 = VIEWS.house;
+  const map = new Map3DElement({ ...v0, mode: MapMode ? MapMode.SATELLITE : 'SATELLITE', defaultUIHidden: false });
+  $('map').append(map);
+
+  // the house: glTF beside this page (house.glb), or embedded as base64 for an offline copy
+  const emb = $('glb').textContent.trim();
+  const q = new URLSearchParams(location.search);
+  const url = emb && emb !== '__GLB' + '__' ? 'data:model/gltf-binary;base64,' + emb : (q.get('m') || 'house') + '.glb';
+  const fit = { ...FIT };
+  const model = new Model3DElement({ src: url, altitudeMode: 'ABSOLUTE' });
+  const place = () => {
+    model.position = { lat: CENTER.lat + fit.dy / M_PER_DEG_LAT, lng: CENTER.lng + fit.dx / M_PER_DEG_LNG, altitude: BASE + fit.alt };
+    model.orientation = { heading: fit.heading, tilt: fit.tilt, roll: fit.roll };
+  };
+  place(); map.append(model);
+
+  // parcel boundary on the ground
+  const line = new Polyline3DElement({ altitudeMode: 'CLAMP_TO_GROUND', strokeColor: '#e07a35', strokeWidth: 6, outerColor: '#ffffff', outerWidth: 0.4, drawsOccludedSegments: true });
+  line.path = [...PLOT, PLOT[0]].map(([lat, lng]) => ({ lat, lng }));
+  map.append(line);
+
+  map.addEventListener('gmp-steadychange', (e) => { if (e.isSteady) msg(''); }, { once: false });
+  setTimeout(() => msg(''), 6000);
+
+  // views
+  const setV = (k) => { document.querySelectorAll('#views button').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.v === k))); map.flyCameraTo({ endCamera: VIEWS[k], durationMillis: 1800 }); };
+  document.querySelectorAll('#views button').forEach(b => b.addEventListener('click', () => setV(b.dataset.v)));
+
+  // toggles
+  $('t-house').addEventListener('change', (e) => { if (e.target.checked) map.append(model); else model.remove(); });
+  $('t-plot').addEventListener('change', (e) => { if (e.target.checked) map.append(line); else line.remove(); });
+  $('t-labels').addEventListener('change', (e) => { map.mode = e.target.checked ? 'HYBRID' : 'SATELLITE'; });
+
+  // elevation of a clicked point (Elevation API, metres above sea level)
+  const elev = new google.maps.ElevationService();
+  map.addEventListener('gmp-click', async (e) => {
+    const p = e.position; if (!p) return;
+    const ll = { lat: p.lat, lng: p.lng };
+    try {
+      const r = await elev.getElevationForLocations({ locations: [ll] });
+      const h = r.results[0]?.elevation;
+      $('elev').innerHTML = '';
+      const b = document.createElement('b'); b.textContent = h != null ? `${h.toFixed(1)} m n. m.` : 'neznámá';
+      $('elev').append('Výška terénu v místě kliknutí: ', b, ` (${ll.lat.toFixed(5)}, ${ll.lng.toFixed(5)})`);
+    } catch (err) { $('elev').textContent = 'Výšku se nepodařilo zjistit.'; }
+  });
+
+  // Street View at the end of Vápencová
+  let pano = null;
+  $('sv-open').addEventListener('click', async () => {
+    $('sv').classList.add('on');
+    if (pano) return;
+    const { StreetViewPanorama, StreetViewService, StreetViewSource } = await google.maps.importLibrary('streetView');
+    try {
+      const { data } = await new StreetViewService().getPanorama({ location: GATE, radius: 120, sources: [StreetViewSource.OUTDOOR] });
+      const loc = data.location.latLng, hd = Math.atan2((GATE.lng - loc.lng()) * M_PER_DEG_LNG, (GATE.lat - loc.lat()) * M_PER_DEG_LAT) * 180 / Math.PI;
+      pano = new StreetViewPanorama($('svpano'), { pano: data.location.pano, pov: { heading: hd, pitch: 2 }, zoom: 0, addressControl: false, motionTracking: false, fullscreenControl: false });
+    } catch (err) { $('svnote').textContent = 'Street View tu není k dispozici.'; }
+  });
+  $('svclose').addEventListener('click', () => $('sv').classList.remove('on'));
+  addEventListener('keydown', (e) => { if (e.key === 'Escape') $('sv').classList.remove('on'); });
+
+  // panel
+  $('hide').addEventListener('click', () => { $('card').style.display = 'none'; $('show').style.display = 'block'; });
+  $('show').addEventListener('click', () => { $('card').style.display = ''; $('show').style.display = 'none'; });
+
+  // fitting controls (open the file with #dev)
+  if (location.hash === '#dev') {
+    $('dev').classList.add('on');
+    for (const [k, id] of [['heading', 'h'], ['tilt', 't'], ['alt', 'a'], ['dx', 'x'], ['dy', 'y']]) {
+      const inp = $('d-' + id), out = $('v-' + id); inp.value = fit[k]; out.textContent = fit[k];
+      inp.addEventListener('input', () => { fit[k] = +inp.value; out.textContent = inp.value; place(); });
+    }
+  }
+  window.__kh3 = { map, model, fit, place, setV };
+}
+}
+</script>
+</body>
+</html>
